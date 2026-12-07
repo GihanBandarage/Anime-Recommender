@@ -1,0 +1,12 @@
+.git/
+.venv/
+.env*
+token.json
+anime.db
+*.csv
+artifacts/
+local_profiles/
+__pycache__/
+tests/
+packaged_model/
+public/
