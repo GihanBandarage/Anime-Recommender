@@ -3,28 +3,26 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#121312" />
-    <title>Your next watch — Next Arc</title>
+    <meta name="theme-color" content="#ffffff" />
+    <title>Recommendations — Anime recommender</title>
     <link rel="stylesheet" href="/styles.css" />
     <script src="/app.js" defer></script>
   </head>
   <body data-page="results">
     <header class="site-header wrap">
-      <a class="brand" href="/" aria-label="Next Arc home"
-        ><span class="brand-mark" aria-hidden="true">↗</span> NEXT ARC<span
-          class="brand-dot"
-          >.</span
-        ></a
-      >
-      <a class="header-link" href="/"
-        >Try another profile <span aria-hidden="true">↗</span></a
-      >
+      <a class="brand" href="/">Anime recommender</a>
+      <div class="header-actions">
+        <span id="header-username" hidden></span
+        ><a class="header-link" href="/">Change profile</a>
+      </div>
     </header>
     <main class="wrap results-main">
       <div class="results-heading">
-        <p class="eyebrow">THE NEXT CHAPTER</p>
-        <h1>Your taste. <span class="serif">New stories.</span></h1>
-        <p class="intro" id="profile-summary">Finding your next watch…</p>
+        <div>
+          <h1 id="results-title">Recommendations</h1>
+          <p class="intro">Recommendations from viewers with similar taste.</p>
+        </div>
+        <p class="order-label">Ordered by estimated personal score</p>
       </div>
       <section
         class="status-panel"
@@ -33,29 +31,29 @@
         aria-atomic="true"
       >
         <span class="spinner" aria-hidden="true"></span>
-        <h2 id="status-title">Getting to know your taste</h2>
+        <h2 id="status-title">Finding recommendations</h2>
         <p id="status-message">
-          Reading your MAL list and checking for unseen matches. This can take a
-          little while.
+          Comparing your ratings with viewers in the dataset. The first search
+          can take a minute.
         </p>
         <button id="retry" class="primary-button" type="button" hidden>
-          Try again ↗
+          Try again
         </button>
       </section>
       <div id="result-info" class="result-info" hidden>
-        <span id="result-count"></span><span id="method"></span>
+        <p id="profile-summary"></p>
       </div>
       <p id="notice" class="notice" hidden></p>
       <ol
         id="recommendations"
         class="recommendations"
-        aria-label="Recommended anime"
+        aria-label="Anime ordered by estimated personal score"
         aria-busy="true"
       ></ol>
     </main>
     <footer class="site-footer wrap">
-      <span>Your next favorite is out there.</span
-      ><span>Independent project · Data from MyAnimeList</span>
+      <span id="profile-source">Historical ratings dataset</span
+      ><span>Scores are estimates, not guarantees.</span>
     </footer>
   </body>
 </html>

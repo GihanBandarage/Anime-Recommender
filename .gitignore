@@ -13,3 +13,11 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 artifacts/
+
+# Imported local profiles are personal runtime data
+local_profiles/
+
+# Generated deployment files
+.vercel/
+packaged_model/
+public/

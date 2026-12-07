@@ -8,3 +8,5 @@ token.json
 __pycache__
 artifacts
 tests
+
+local_profiles/

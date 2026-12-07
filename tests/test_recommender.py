@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from recommender import collaborative, community_candidates, rated_entries, seeds, _load_model
+from recommender import collaborative, rated_entries, _load_model
 
 
 def entry(aid, score=0, status='completed', title=None):
@@ -53,21 +53,3 @@ class RecommendationTests(unittest.TestCase):
 
     def test_constant_ratings_have_no_fake_similarity(self):
         self.assertEqual(collaborative([entry(1, 10), entry(2, 10), entry(3, 10)], 'me', self.db), [])
-
-    def test_seeds_exclude_dislikes_and_dropped(self):
-        self.assertEqual([e['id'] for e in seeds([entry(1, 10), entry(2, 1), entry(3, 10, 'dropped')])], [1])
-
-    def test_unrated_completion_is_implicit_not_a_score(self):
-        entries = [entry(1), entry(2, 0, 'plan_to_watch'), entry(3, 0, 'watching')]
-        self.assertEqual([s['id'] for s in seeds(entries)], [1])
-        self.assertEqual(rated_entries(entries), {})
-        self.assertEqual(entries[0]['score'], 0)
-
-    def test_community_votes_are_normalized_per_seed(self):
-        def rec(aid, votes): return {'node': {'id': aid}, 'num_recommendations': votes}
-        details = [(entry(1, 10), {'recommendations': [rec(10, 100), rec(11, 100)]}),
-                   (entry(2, 10), {'recommendations': [rec(12, 2)]})]
-        results = community_candidates(details, {11})
-        self.assertEqual([r['anime_id'] for r in results], [12, 10])
-        self.assertIsNone(results[0]['score'])
-        self.assertIn('Anime 2', results[0]['reason'])

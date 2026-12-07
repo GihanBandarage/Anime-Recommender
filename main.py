@@ -1,5 +1,10 @@
+import ast
+import csv
+from contextlib import closing
+from functools import lru_cache
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -12,11 +17,14 @@ from cachetools import TTLCache
 from flask import Flask, g, has_request_context, jsonify, request
 import requests
 
-from recommender import collaborative, community_candidates, rated_entries, seeds
+from recommender import collaborative, rated_entries
 
 BASE = Path(__file__).resolve().parent
 DB_PATH = os.environ.get('DB_PATH', str(BASE / 'anime.db'))
 TOKEN_FILE = os.environ.get('TOKEN_FILE', str(BASE / 'token.json'))
+LOCAL_PROFILE_DIR = os.environ.get('LOCAL_PROFILE_DIR', '')
+MODEL_PATH = os.environ.get('MODEL_PATH', '')
+METADATA_CSV = os.environ.get('METADATA_CSV', str(BASE / 'anime_cleaned.csv'))
 app = Flask(__name__, static_folder='static', static_url_path='/')
 log = logging.getLogger(__name__)
 _cache = TTLCache(maxsize=1024, ttl=3600)
@@ -24,7 +32,7 @@ _cache_lock = threading.Lock()
 _rate_lock = threading.Lock()
 _next_request = 0.0
 DETAIL_FIELDS = ('id,title,main_picture,synopsis,mean,rating,num_list_users,media_type,'
-                 'genres,start_date,num_episodes,related_anime,recommendations')
+                 'genres,start_date,num_episodes,related_anime')
 
 
 class APIError(Exception):
@@ -103,6 +111,25 @@ def mal_get(path, params=None):
 
 
 def pull_animelist(username):
+    if LOCAL_PROFILE_DIR:
+        path = Path(LOCAL_PROFILE_DIR) / f'{username.casefold()}.json'
+        try:
+            snapshot = json.loads(path.read_text())
+            if snapshot['username'].casefold() != username.casefold():
+                raise ValueError('Profile name mismatch')
+            entries = snapshot['entries']
+            if not isinstance(entries, list) or any(
+                    not isinstance(e.get('id'), int) or not 0 <= float(e.get('score', 0)) <= 10
+                    or not isinstance(e.get('status'), str) for e in entries):
+                raise ValueError('Invalid profile entries')
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise APIError('This profile has no usable local snapshot. Import or refresh its public MAL list first.', 422) from exc
+        if has_request_context():
+            g.profile_source = 'local_snapshot'
+            g.profile_fetched_at = snapshot.get('fetched_at')
+        return entries
+    if has_request_context():
+        g.profile_source = 'live_mal'
     entries = {}
     for offset in range(0, 30000, 1000):
         data = mal_get(f'users/{quote(username, safe="")}/animelist',
@@ -118,7 +145,53 @@ def pull_animelist(username):
     raise APIError('This anime list is too large to process completely. No partial results were generated.', 422)
 
 
+@lru_cache(maxsize=1)
+def _metadata_rows(path, mtime):
+    with open(path, newline='', encoding='utf-8') as source:
+        return {int(row['anime_id']): row for row in csv.DictReader(source)}
+
+
+def dataset_metadata(aid):
+    path = Path(METADATA_CSV)
+    try:
+        row = _metadata_rows(str(path.resolve()), path.stat().st_mtime_ns).get(aid)
+    except (OSError, ValueError, KeyError) as exc:
+        raise APIError('The local anime metadata could not be read. Restore anime_cleaned.csv.', 503) from exc
+    if not row:
+        # The original SQLite metadata table remains useful if the CSV does not
+        # cover a particular title. Bind the ID; never build SQL from profile data.
+        with closing(sqlite3.connect(Path(DB_PATH).resolve().as_uri() + '?mode=ro', uri=True)) as conn:
+            title = conn.execute('SELECT title FROM anime_meta WHERE anime_id = ?', (aid,)).fetchone()
+        return {'id': aid, 'title': title[0] if title else f'Anime {aid}'}
+    def number(key):
+        try:
+            value = float(row.get(key, ''))
+            return value if math.isfinite(value) else None
+        except (ValueError, TypeError):
+            return None
+    related = []
+    try:
+        relations = ast.literal_eval(row.get('related') or '{}')
+        for node in relations.get('Prequel', []):
+            if node.get('type') == 'anime':
+                related.append({'relation_type': 'prequel', 'node': {'id': node['mal_id']}})
+    except (ValueError, SyntaxError, TypeError, AttributeError, KeyError):
+        pass
+    image = (row.get('image_url') or '').replace('myanimelist.cdn-dena.com', 'cdn.myanimelist.net')
+    year, episodes = number('aired_from_year'), number('episodes')
+    return {'id': aid, 'title': row.get('title'), 'main_picture': {'large': image},
+            'mean': number('score'), 'media_type': (row.get('type') or '').lower(),
+            'start_date': str(int(year)) if year else None,
+            'num_episodes': int(episodes) if episodes else None,
+            'genres': [{'name': name.strip()} for name in (row.get('genre') or '').split(',') if name.strip()],
+            'rating': 'rx' if (row.get('rating') or '').lower().startswith('rx') else None,
+            'related_anime': related}
+
+
 def mal_one(aid):
+    # Local mode uses the downloaded metadata, never a MAL recommendation API.
+    if LOCAL_PROFILE_DIR:
+        return dataset_metadata(aid)
     with _cache_lock:
         cached = _cache.get(aid)
     if cached is not None:
@@ -136,6 +209,13 @@ def username_arg():
     return username
 
 
+def ratings_path():
+    if MODEL_PATH:
+        path = Path(MODEL_PATH)
+        return str(path if path.is_absolute() else BASE / path)
+    return DB_PATH
+
+
 @app.get('/api/health')
 def health():
     try:
@@ -143,7 +223,9 @@ def health():
         configured = True
     except APIError:
         configured = False
-    return jsonify(ok=True, mal_configured=configured, database_available=Path(DB_PATH).is_file())
+    return jsonify(ok=True, mal_configured=configured, database_available=Path(DB_PATH).is_file(),
+                   local_profiles=bool(LOCAL_PROFILE_DIR), metadata_available=Path(METADATA_CSV).is_file(),
+                   model_available=(Path(ratings_path()) / 'ratings.npz').is_file())
 
 
 @app.get('/')
@@ -162,23 +244,16 @@ def api_recs():
     entries = pull_animelist(username)
     if not entries:
         raise APIError('This profile has an empty anime list. Add some shows on MAL, then try again.', 422)
-    excluded = {e['id'] for e in entries}
     warnings = []
+    dataset = Path(ratings_path())
+    if not dataset.is_file() and not (dataset / 'ratings.npz').is_file():
+        raise APIError('The ratings dataset is missing. Restore anime.db or the prepared model.', 503)
     try:
-        candidates = collaborative(entries, username, DB_PATH)
-    except (sqlite3.Error, OSError, ValueError):
+        candidates = collaborative(entries, username, ratings_path())
+    except (sqlite3.Error, OSError, ValueError) as exc:
         log.exception('Historical ratings could not be loaded')
-        candidates = []
-        warnings.append('The historical ratings database is unavailable; using MAL community recommendations.')
-    seed_list = seeds(entries)
+        raise APIError('The ratings dataset could not be read. Check the local database setup.', 503) from exc
     method = 'similar_viewers'
-    if not candidates:
-        method = 'community'
-        if not seed_list:
-            raise APIError('There is not enough taste information yet. Rate a few shows you liked '
-                           '(7/10 or higher), or complete some shows if you do not use ratings.', 422)
-        seed_details = [(seed, mal_one(seed['id'])) for seed in seed_list]
-        candidates = community_candidates(seed_details, excluded)
     completed = {e['id'] for e in entries if e['status'] == 'completed'}
     out = []
     metadata_missing = False
@@ -204,6 +279,7 @@ def api_recs():
                 'synopsis', 'media_type', 'num_episodes', 'genres', 'start_date', 'rating')}
         item.update(anime_id=aid, score=candidate['score'], source=candidate['source'],
                     reason=candidate['reason'], support=candidate.get('support'),
+                    metadata_source='dataset' if LOCAL_PROFILE_DIR else 'live_mal',
                     mal_url=f'https://myanimelist.net/anime/{aid}')
         out.append(item)
         if len(out) == 10:
@@ -211,10 +287,11 @@ def api_recs():
     if metadata_missing:
         warnings.append('Some anime information was unavailable; those entries were skipped.')
     message = None if out else ('No unseen matches were found with enough evidence. '
-                                'Try again after rating more shows on MAL.')
+                                'At least three overlapping ratings and three supporting neighbors are required.')
     return jsonify(error=False, recommendations=out, username=username, method=method,
         message=message, warnings=warnings, profile={'total': len(entries),
-        'rated': len(rated_entries(entries)), 'seeds': [e['title'] for e in seed_list]})
+        'rated': len(rated_entries(entries)), 'source': getattr(g, 'profile_source', 'live_mal'),
+        'fetched_at': getattr(g, 'profile_fetched_at', None)})
 
 
 if __name__ == '__main__':

@@ -11,6 +11,9 @@ class ApiTests(TestCase):
     def setUp(self):
         self.client = main.app.test_client()
         main._cache.clear()
+        self.db_patch = patch.object(main, "DB_PATH", __file__)
+        self.db_patch.start()
+        self.addCleanup(self.db_patch.stop)
 
     def test_username_validation(self):
         for username in ('', 'a', '../../etc', 'name&offset=1', 'a' * 17):
@@ -64,30 +67,41 @@ class ApiTests(TestCase):
         with patch.object(main, 'pull_animelist', return_value=[]):
             self.assertEqual(self.client.get('/api/recommendations?username=tester').status_code, 422)
 
-    def test_no_positive_evidence(self):
+    def test_no_dataset_matches_never_calls_mal_for_recommendations(self):
         with patch.object(main, 'pull_animelist', return_value=[entry(1, 1)]), \
-                patch.object(main, 'collaborative', return_value=[]):
+                patch.object(main, 'collaborative', return_value=[]), \
+                patch.object(main, 'mal_one') as details:
             response = self.client.get('/api/recommendations?username=tester')
-            self.assertEqual(response.status_code, 422)
-            self.assertIn('7/10', response.json['message'])
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json['recommendations'], [])
+            self.assertEqual(response.json['method'], 'similar_viewers')
+            details.assert_not_called()
 
-    def test_complete_community_flow_and_prequel_filter(self):
+    def test_missing_dataset_is_actionable(self):
+        with patch.object(main, 'pull_animelist', return_value=[entry(1, 10)]), \
+                patch.object(main, 'DB_PATH', '/missing/anime.db'):
+            response = self.client.get('/api/recommendations?username=tester')
+            self.assertEqual(response.status_code, 503)
+            self.assertIn('dataset', response.json['message'])
+
+    def test_dataset_flow_and_prequel_filter(self):
         entries = [entry(1, 10), entry(99, 0, 'plan_to_watch')]
-        details = {1: {'recommendations': [
-            {'node': {'id': aid}, 'num_recommendations': 1} for aid in (99, 2, 3, 4)]},
-            2: {'id': 2, 'title': 'Needs prequel', 'related_anime': [
+        candidates = [{'anime_id': aid, 'score': 8.5, 'source': 'similar_viewers',
+                       'support': 5, 'reason': 'Five similar viewers rated this anime.'}
+                      for aid in (2, 3, 4)]
+        details = {2: {'id': 2, 'title': 'Needs prequel', 'related_anime': [
                 {'relation_type': 'prequel', 'node': {'id': 80}}]},
             3: {'id': 3, 'title': 'Good pick', 'mean': 8.2},
             4: {'id': 4, 'title': 'Explicit', 'rating': 'rx'}}
         with patch.object(main, 'pull_animelist', return_value=entries), \
-                patch.object(main, 'collaborative', return_value=[]), \
+                patch.object(main, 'collaborative', return_value=candidates), \
                 patch.object(main, 'mal_one', side_effect=lambda aid: details[aid]):
             response = self.client.get('/api/recommendations?username=SyntaxOverlord')
             self.assertEqual(response.status_code, 200)
             data = response.json
-            self.assertEqual(data['method'], 'community')
+            self.assertEqual(data['method'], 'similar_viewers')
             self.assertEqual([r['anime_id'] for r in data['recommendations']], [3])
-            self.assertIsNone(data['recommendations'][0]['score'])
+            self.assertEqual(data['recommendations'][0]['score'], 8.5)
             self.assertEqual(data['profile']['rated'], 1)
 
     def test_metadata_cached(self):

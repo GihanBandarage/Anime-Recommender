@@ -1,11 +1,16 @@
 """Sparse, confidence-weighted collaborative filtering; no invented user ratings."""
+from array import array
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 import sqlite3
+import threading
 
 import numpy as np
 from scipy.sparse import csr_matrix
+
+
+_model_lock = threading.Lock()
 
 
 def rated_entries(entries):
@@ -17,26 +22,30 @@ def rated_entries(entries):
 @lru_cache(maxsize=1)
 def _load_model(path, mtime, size):
     # Read-only mode must never silently create an empty database.
+    users, items = {}, {}
+    row_ids, column_ids, scores = array('I'), array('I'), array('f')
+    # Stream into compact numeric buffers. A Python list of 19 million tuples
+    # would consume several GB before we even construct the sparse matrix.
     with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True)) as conn:
-        rows = conn.execute('''SELECT lower(username), anime_id, AVG(score)
+        cursor = conn.execute('''SELECT lower(username), anime_id, AVG(score)
             FROM animelists WHERE score BETWEEN 1 AND 10
             AND username IS NOT NULL AND anime_id > 0
-            GROUP BY lower(username), anime_id''').fetchall()
-    users, items = {}, {}
-    for name, aid, _ in rows:
-        users.setdefault(name, len(users))
-        items.setdefault(int(aid), len(items))
-    ri = np.array([users[r[0]] for r in rows], dtype=int)
-    ci = np.array([items[int(r[1])] for r in rows], dtype=int)
-    values = np.array([r[2] for r in rows], dtype=float)
-    matrix = csr_matrix((values, (ri, ci)), shape=(len(users), len(items)))
+            GROUP BY lower(username), anime_id''')
+        for name, aid, score in cursor:
+            aid = int(aid)
+            row_ids.append(users.setdefault(name, len(users)))
+            column_ids.append(items.setdefault(aid, len(items)))
+            scores.append(score)
+    matrix = csr_matrix((np.frombuffer(scores, dtype=np.float32),
+                         (np.frombuffer(row_ids, dtype=np.uint32),
+                          np.frombuffer(column_ids, dtype=np.uint32))),
+                        shape=(len(users), len(items)))
     counts = np.diff(matrix.indptr)
     means = np.asarray(matrix.sum(axis=1)).ravel() / np.maximum(counts, 1)
     centered = matrix.copy()
     centered.data -= np.repeat(means, counts)
     norms = np.sqrt(np.asarray(centered.multiply(centered).sum(axis=1)).ravel())
-    mask = matrix.copy()
-    mask.data[:] = 1
+    mask = matrix.astype(bool)
     return users, items, mask, centered, counts, norms
 
 
@@ -47,14 +56,17 @@ def collaborative(entries, username, db_path, limit=40):
     The live user is a separate vector, never merged with their historical row.
     """
     path = Path(db_path).resolve()
-    if not path.is_file():
+    if not path.is_file() and not (path / 'ratings.npz').is_file():
         return []
     ratings = rated_entries(entries)
     if len(ratings) < 3:
         return []
-    stat = path.stat()
-    users, items, mask, centered, counts, norms = _load_model(
-        str(path), stat.st_mtime_ns, stat.st_size)
+    source = path / 'ratings.npz' if path.is_dir() else path
+    stat = source.stat()
+    with _model_lock:
+        loader = _load_packed_model if path.is_dir() else _load_model
+        users, items, mask, centered, counts, norms = loader(
+            str(path), stat.st_mtime_ns, stat.st_size)
     known = [(items[aid], score) for aid, score in ratings.items() if aid in items]
     if len(known) < 3:
         return []
@@ -93,34 +105,14 @@ def collaborative(entries, username, db_path, limit=40):
     return sorted(out, key=lambda x: (-x['score'], -x['support'], x['anime_id']))[:limit]
 
 
-def seeds(entries, limit=5):
-    ratings = rated_entries(entries)
-    if ratings:
-        threshold = max(7, float(np.mean(list(ratings.values()))))
-        liked = [e for e in entries if ratings.get(e['id'], 0) >= threshold
-                 and e.get('status') in {'completed', 'watching'}]
-        return sorted(liked, key=lambda e: (-float(e['score']), e['id']))[:limit]
-    # Completion is weak implicit evidence, never a made-up numerical rating.
-    return sorted((e for e in entries if e.get('status') == 'completed'),
-                  key=lambda e: (e.get('updated_at', ''), e['id']), reverse=True)[:limit]
-
-
-def community_candidates(seed_details, excluded):
-    candidates = {}
-    for seed, details in seed_details:
-        recs = details.get('recommendations') or []
-        total = sum(max(0, r.get('num_recommendations', 0)) for r in recs) or 1
-        for rec in recs:
-            node = rec.get('node') or {}
-            aid = node.get('id')
-            votes = max(0, rec.get('num_recommendations', 0))
-            if not aid or aid in excluded or not votes:
-                continue
-            item = candidates.setdefault(aid, {'anime_id': aid, 'node': node,
-                'weight': 0, 'because': [], 'source': 'community', 'score': None})
-            # Normalize per seed so a single blockbuster doesn't dominate.
-            item['weight'] += votes / total * (float(seed.get('score') or 5) / 10)
-            item['because'].append(seed['title'])
-    for item in candidates.values():
-        item['reason'] = 'MAL readers recommend this for fans of ' + ', '.join(item['because'][:2]) + '.'
-    return sorted(candidates.values(), key=lambda x: (-x['weight'], x['anime_id']))
+@lru_cache(maxsize=1)
+def _load_packed_model(path, mtime, size):
+    """Load the same full-dataset comparison model prepared at build time."""
+    with np.load(Path(path) / 'ratings.npz', allow_pickle=False) as data:
+        shape = tuple(int(value) for value in data['shape'])
+        indices, indptr = data['indices'], data['indptr']
+        centered = csr_matrix((data['data'], indices, indptr), shape=shape)
+        mask = csr_matrix((np.ones(len(indices), dtype=bool), indices, indptr), shape=shape)
+        users = {str(name): i for i, name in enumerate(data['users'])}
+        items = {int(aid): i for i, aid in enumerate(data['items'])}
+        return users, items, mask, centered, data['counts'], data['norms']

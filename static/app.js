@@ -45,7 +45,7 @@ if (document.body.dataset.page === "results") {
     const url = `https://myanimelist.net/anime/${Number(anime.anime_id)}`;
     const poster = externalLink(url, "poster-link");
     poster.setAttribute("aria-label", `View ${anime.title} on MyAnimeList`);
-    poster.append(element("span", "poster-fallback", "Next Arc."));
+    poster.append(element("span", "poster-fallback", "Poster unavailable"));
     const imageUrl = anime.main_picture?.large || anime.main_picture?.medium;
     if (imageUrl) {
       try {
@@ -62,49 +62,62 @@ if (document.body.dataset.page === "results") {
         /* Keep the local fallback for invalid image URLs. */
       }
     }
-    poster.append(element("span", "rank", String(index + 1).padStart(2, "0")));
     const info = element("div", "anime-info");
-    info.append(
-      element(
-        "p",
-        "anime-type",
-        [
-          (anime.media_type || "Anime").replaceAll("_", " "),
-          anime.start_date?.slice(0, 4),
-          anime.num_episodes ? `${anime.num_episodes} ep` : null,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      ),
-    );
     const heading = element("h2", "anime-title");
     heading.append(externalLink(url, "", anime.title || "Untitled anime"));
     info.append(heading);
     const meta = element("div", "anime-meta");
-    if (anime.score != null)
-      meta.append(
+    const mediaType = (anime.media_type || "Anime").replaceAll("_", " ");
+    const format =
+      mediaType === "tv"
+        ? "TV"
+        : mediaType.charAt(0).toUpperCase() + mediaType.slice(1);
+    meta.append(
+      element(
+        "span",
+        "anime-type",
+        [format, anime.start_date?.slice(0, 4)].filter(Boolean).join(" · "),
+      ),
+    );
+    if (anime.score != null) {
+      const score = element("span", "match-score");
+      score.append(
+        element("span", "sr-only", "Estimated personal score: "),
+        document.createTextNode(`${Number(anime.score).toFixed(1)}/10`),
+      );
+      meta.append(score);
+    }
+    info.append(meta);
+    const details = element("details", "anime-details");
+    details.append(
+      element("summary", "", "Why this pick?"),
+      element("p", "", anime.reason),
+    );
+    const extra = [];
+    if (anime.num_episodes)
+      extra.push(
+        `${anime.num_episodes} ${anime.num_episodes === 1 ? "episode" : "episodes"}`,
+      );
+    if (anime.genres?.length)
+      extra.push(
+        anime.genres
+          .slice(0, 2)
+          .map((genre) => genre.name)
+          .join(", "),
+      );
+    if (extra.length)
+      details.append(element("p", "detail-meta", extra.join(" · ")));
+    if (anime.mean != null)
+      details.append(
         element(
-          "span",
-          "tag match-score",
-          `Estimated ${Number(anime.score).toFixed(1)}/10`,
+          "p",
+          "detail-meta",
+          `${anime.metadata_source === "dataset" ? "Historical dataset average" : "MAL average"}: ${Number(anime.mean).toFixed(2)}/10`,
         ),
       );
-    if (anime.mean != null)
-      meta.append(
-        element("span", "tag", `★ ${Number(anime.mean).toFixed(2)} MAL`),
-      );
-    for (const genre of (anime.genres || []).slice(0, 2))
-      meta.append(element("span", "tag", genre.name));
-    info.append(meta, element("p", "reason", anime.reason));
-    if (anime.synopsis) {
-      const details = element("details");
-      details.append(
-        element("summary", "", "Read synopsis"),
-        element("p", "", anime.synopsis),
-      );
-      info.append(details);
-    }
-    info.append(externalLink(url, "mal-link", "Explore on MyAnimeList ↗"));
+    if (anime.synopsis) details.append(element("p", "", anime.synopsis));
+    details.append(externalLink(url, "mal-link", "View on MyAnimeList"));
+    info.append(details);
     item.append(poster, info);
     return item;
   }
@@ -123,23 +136,27 @@ if (document.body.dataset.page === "results") {
       summary.textContent = "Start with your public MyAnimeList profile.";
       showStatus(
         "We need a username first",
-        "Use “Try another profile” above to enter a valid MAL username.",
+        "Use “Change profile” above to enter a valid MAL username.",
       );
       return;
     }
     controller?.abort();
     controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 120000);
-    summary.textContent = `Finding fresh picks for @${username}.`;
-    document.title = `Picks for ${username} — Next Arc`;
+    summary.textContent = `Finding recommendations for ${username}.`;
+    document.title = `For ${username} — Anime recommender`;
+    document.querySelector("#results-title").textContent = `For ${username}`;
+    const headerUsername = document.querySelector("#header-username");
+    headerUsername.textContent = username;
+    headerUsername.hidden = false;
     list.replaceChildren();
     list.setAttribute("aria-busy", "true");
     status.hidden = false;
     status.querySelector(".spinner").hidden = false;
     document.querySelector("#status-title").textContent =
-      "Getting to know your taste";
+      "Finding recommendations";
     document.querySelector("#status-message").textContent =
-      "Reading your MAL list and checking for unseen matches. This can take a little while.";
+      "Comparing your ratings with viewers in the dataset. The first search can take a minute.";
     retry.hidden = true;
     document.querySelector("#result-info").hidden = true;
     document.querySelector("#notice").hidden = true;
@@ -161,10 +178,23 @@ if (document.body.dataset.page === "results") {
           data.message || "Could not load recommendations. Please try again.",
         );
       const recommendations = data.recommendations || [];
-      summary.textContent = `Picked for @${username} · ${data.profile?.total ?? 0} shows on your list · ${data.profile?.rated ?? 0} rated. Everything on your list is excluded.`;
+      summary.textContent = `${recommendations.length} recommendations · Based on ${data.profile?.rated ?? 0} ratings · ${data.profile?.total ?? 0} titles already on your list excluded`;
+      if (data.profile?.source === "local_snapshot") {
+        const date = data.profile.fetched_at
+          ? new Date(data.profile.fetched_at).toLocaleDateString(undefined, {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+            })
+          : "date unavailable";
+        document.querySelector("#profile-source").textContent =
+          `Local profile snapshot · ${date}`;
+      } else if (data.profile?.source === "live_mal") {
+        document.querySelector("#profile-source").textContent = "Live MyAnimeList profile";
+      }
       if (!recommendations.length) {
         showStatus(
-          "A little more taste to go on",
+          "No matches yet",
           data.message ||
             "No unseen matches yet. Rate more shows on MAL and try again.",
         );
@@ -173,12 +203,6 @@ if (document.body.dataset.page === "results") {
       list.append(...recommendations.map(card));
       status.hidden = true;
       document.querySelector("#result-info").hidden = false;
-      document.querySelector("#result-count").textContent =
-        `${recommendations.length} picks for your next arc`;
-      document.querySelector("#method").textContent =
-        data.method === "similar_viewers"
-          ? "Based on similar viewers · Estimates are not guarantees"
-          : "Community picks based on your favorites · No predicted scores";
       if (data.warnings?.length) {
         const notice = document.querySelector("#notice");
         notice.textContent = data.warnings.join(" ");
@@ -186,7 +210,7 @@ if (document.body.dataset.page === "results") {
       }
     } catch (error) {
       showStatus(
-        "Couldn’t finish this arc",
+        "Could not load recommendations",
         error.name === "AbortError"
           ? "This is taking longer than expected. Give it a moment and try again."
           : error.message || "Check your connection and try again.",

@@ -3,123 +3,77 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#121312" />
+    <meta name="theme-color" content="#ffffff" />
     <meta
       name="description"
-      content="Find your next anime from the shows you actually love. Personalized recommendations from your public MyAnimeList profile."
+      content="Anime recommendations based on your ratings and a historical dataset of viewers with similar taste."
     />
-    <title>Next Arc — Find your next anime</title>
+    <title>Anime recommender</title>
     <link rel="stylesheet" href="/styles.css" />
     <script src="/app.js" defer></script>
   </head>
   <body>
     <header class="site-header wrap">
-      <a class="brand" href="/" aria-label="Next Arc home"
-        ><span class="brand-mark" aria-hidden="true">↗</span> NEXT ARC<span
-          class="brand-dot"
-          >.</span
-        ></a
-      >
+      <a class="brand" href="/">Anime recommender</a>
       <a
         class="header-link"
         href="https://myanimelist.net/"
         target="_blank"
         rel="noopener noreferrer"
-        >Made for MyAnimeList <span aria-hidden="true">↗</span></a
+        >MyAnimeList</a
       >
     </header>
     <main class="wrap landing">
-      <section class="hero">
-        <div class="hero-copy">
-          <p class="eyebrow">
-            <span class="live-dot"></span> LESS SCROLLING. MORE WATCHING.
-          </p>
-          <h1>Your next<br />anime <span class="serif">obsession.</span></h1>
-          <p class="intro">
-            You have a type. Let’s find it.<br />Turn the shows you love into
-            your next great watch.
-          </p>
-          <form
-            id="search-form"
-            class="search-form"
-            action="/results.html"
-            method="get"
-          >
-            <label for="username">YOUR MYANIMELIST USERNAME</label>
-            <div class="input-row">
-              <span class="input-prefix" aria-hidden="true">@</span>
-              <input
-                id="username"
-                name="username"
-                type="text"
-                placeholder="Your MAL username"
-                required
-                minlength="2"
-                maxlength="16"
-                pattern="[A-Za-z0-9_-]{2,16}"
-                title="2–16 letters, numbers, underscores or hyphens"
-                autocomplete="username"
-                autocapitalize="none"
-                spellcheck="false"
-                aria-describedby="form-hint"
-              />
-              <button class="primary-button" type="submit">
-                Find my next watch <span aria-hidden="true">↗</span>
-              </button>
-            </div>
-            <p class="form-hint" id="form-hint">
-              Public profile. No login needed. Your ratings do the talking.
-            </p>
-          </form>
-        </div>
-        <div class="hero-art" aria-hidden="true">
-          <div class="orbit orbit-one"></div>
-          <div class="orbit orbit-two"></div>
-          <div class="art-caption">A NEW STORY IS WAITING</div>
-          <div class="ticket ticket-back">
-            <span>THE NEXT CHAPTER</span>
-            <div class="ticket-glyph">次</div>
-            <span>JUST ONE MORE EPISODE.</span>
+      <section class="search-section" aria-labelledby="search-title">
+        <h1 id="search-title">Find something to watch.</h1>
+        <p class="intro">
+          Recommendations from viewers with similar taste, based on the anime
+          you’ve rated.
+        </p>
+        <form
+          id="search-form"
+          class="search-form"
+          action="/results.html"
+          method="get"
+        >
+          <label for="username">MyAnimeList username</label>
+          <div class="input-row">
+            <input
+              id="username"
+              name="username"
+              type="text"
+              placeholder="Your username"
+              required
+              minlength="2"
+              maxlength="16"
+              pattern="[A-Za-z0-9_-]{2,16}"
+              title="2–16 letters, numbers, underscores or hyphens"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="form-hint"
+            />
+            <button class="primary-button" type="submit">
+              Get recommendations
+            </button>
           </div>
-          <div class="ticket ticket-front">
-            <div class="ticket-top">CURATED FOR YOU <span>✦</span></div>
-            <div class="ticket-lines"></div>
-            <div class="ticket-title">Good taste.<br />Great anime.</div>
-            <div class="ticket-bottom">
-              <span>YOUR NEXT ARC</span><span>↗</span>
-            </div>
-          </div>
-          <span class="art-spark">✳</span
-          ><span class="art-index">DISCOVER / 01</span>
-        </div>
+          <p class="form-hint" id="form-hint">
+            Uses your public anime list. No MAL login required.
+          </p>
+        </form>
       </section>
-      <section class="how-it-works" aria-label="How it works">
-        <div>
-          <span class="step-number">01</span>
-          <h2>Bring your taste</h2>
-          <p>We read your public MAL list and the scores you actually gave.</p>
-        </div>
-        <div>
-          <span class="step-number">02</span>
-          <h2>Find your people</h2>
-          <p>
-            Match with similar viewers, or explore community picks for your
-            favorites.
-          </p>
-        </div>
-        <div>
-          <span class="step-number">03</span>
-          <h2>Start a new arc</h2>
-          <p>
-            Discover something outside your list, with a reason behind every
-            pick.
-          </p>
-        </div>
+      <section class="about" aria-labelledby="about-title">
+        <h2 id="about-title">How it works</h2>
+        <p>
+          Your ratings are compared with viewers in a historical dataset. The
+          model estimates how you might rate other anime and excludes titles
+          already on your list.
+        </p>
       </section>
     </main>
     <footer class="site-footer wrap">
-      <span>A little less searching. A little more anime.</span
-      ><span>Independent project · Data from MyAnimeList</span>
+      <span>User-based collaborative filtering</span
+      ><span>Historical ratings dataset</span>
     </footer>
   </body>
 </html>
